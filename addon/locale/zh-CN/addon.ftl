@@ -1,0 +1,9 @@
+startup-begin = Gemini Copilot 加载中
+startup-finish = Gemini Copilot 已就绪
+menuitem-label = Gemini Copilot: 工具
+menupopup-label = Gemini Copilot
+prefs-title = Gemini Copilot 设置
+prefs-table-title = 标题
+prefs-table-detail = 详情
+tabpanel-lib-tab-label = Gemini Copilot
+tabpanel-reader-tab-label = Gemini Copilot
