@@ -9,30 +9,54 @@ const CHAT_SESSIONS_PREF = `${config.prefsPrefix}.chatSessions`;
 const MAX_CHAT_SESSIONS = 30;
 
 const COPILOT_ROOT_OPEN =
-  '<html:div id="gemini-copilot-root" style="display:flex;flex-direction:column;height:100%;min-height:280px;padding:12px;box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:13px">';
+  '<html:div id="gemini-copilot-root">';
 const COPILOT_ROOT_CLOSE = "</html:div>";
 const COPILOT_UI_PARTS = [
-  '<html:div id="gemini-chat-topbar" style="display:flex;align-items:center;gap:6px;margin-bottom:10px;flex-shrink:0;padding:4px 0">',
-  '<html:button id="gemini-new-chat-btn" type="button" style="padding:6px 12px;font-size:12px;font-weight:500;cursor:pointer;background:#2563eb;color:#fff;border:none;border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,0.05)">新建对话</html:button>',
-  '<html:div style="position:relative">',
-  '<html:button id="gemini-history-btn" type="button" style="padding:6px 12px;font-size:12px;cursor:pointer;background:transparent;color:#374151;border:1px solid #d1d5db;border-radius:8px">历史对话 ▼</html:button>',
-  '<html:div id="gemini-history-dropdown" style="display:none;position:absolute;top:100%;left:0;background:#fff;border:1px solid #e5e7eb;border-radius:8px;max-height:240px;overflow-y:auto;z-index:100;min-width:220px;margin-top:6px;box-shadow:0 4px 12px rgba(0,0,0,0.1)">',
-  "</html:div>",
-  "</html:div>",
-  "</html:div>",
-  '<html:div id="gemini-chat-container" style="flex:1;min-height:100px;overflow-y:auto;margin-bottom:10px;display:flex;flex-direction:column;gap:12px;padding:6px 0;align-content:flex-start;background:transparent">',
-  "</html:div>",
-  '<html:div id="gemini-input-area" style="flex-shrink:0;padding-top:10px;border-top:1px solid #e5e7eb">',
-  '<html:textarea id="gemini-chat-input" placeholder="输入问题，Enter 发送，Shift+Enter 换行" style="width:100%;min-height:48px;font-size:13px;line-height:1.4;box-sizing:border-box;resize:none;padding:10px 12px;border:1px solid #d1d5db;border-radius:10px;background:#fafafa;transition:border-color 0.15s,box-shadow 0.15s"></html:textarea>',
-  '<html:div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">',
-  '<html:button id="gemini-send-btn" type="button" style="padding:7px 14px;font-size:12px;font-weight:500;cursor:pointer;background:#2563eb;color:#fff;border:none;border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,0.05)">发送</html:button>',
-  '<html:button id="gemini-ask-selection-btn" type="button" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">对选中提问</html:button>',
-  '<html:button id="gemini-ask-full-doc-btn" type="button" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">整篇文档提问</html:button>',
-  '<html:button id="gemini-clear-btn" type="button" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">新对话</html:button>',
-  '<html:button id="gemini-parse-btn" type="button" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">MinerU 解析</html:button>',
-  "</html:div>",
-  "</html:div>",
-  "</html:div>",
+  '<html:style>',
+  '  #gemini-copilot-root { background: #ffffff; display: flex; flex-direction: column; height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }',
+  '  #gemini-chat-topbar { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #efefef; background: #fff; }',
+  '  .topbar-title { font-weight: 600; font-size: 14px; color: #1a1a1a; }',
+  '  #gemini-chat-container { flex: 1; overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 24px; scroll-behavior: smooth; }',
+  '  .chat-bubble { max-width: 85%; padding: 12px 16px; border-radius: 12px; font-size: 14px; line-height: 1.5; position: relative; }',
+  '  .user-bubble { align-self: flex-end; background: #2563eb; color: #fff; border-bottom-right-radius: 4px; }',
+  '  .assistant-bubble { align-self: flex-start; background: #f3f4f6; color: #1f2937; border-bottom-left-radius: 4px; border: 1px solid #e5e7eb; }',
+  '  .context-chip { display: inline-flex; align-items: center; background: rgba(37,99,235,0.1); color: #2563eb; padding: 2px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 4px; font-weight: 500; }',
+  '  #gemini-input-area { padding: 16px; border-top: 1px solid #efefef; background: #fff; }',
+  '  .input-wrapper { position: relative; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px; padding: 8px 12px; transition: border-color 0.2s, box-shadow 0.2s; }',
+  '  .input-wrapper:focus-within { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,0.1); }',
+  '  #gemini-chat-input { width: 100%; border: none; background: #f9fafb; resize: none; outline: none; font-size: 14px; color: #1a1a1a; min-height: 24px; max-height: 150px; padding: 4px 0; }',
+  '  .action-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }',
+  '  .secondary-actions { display: flex; gap: 8px; }',
+  '  .icon-btn { cursor: pointer; border: 1px solid #e5e7eb; background: #fff; color: #4b5563; padding: 4px 8px; border-radius: 6px; font-size: 11px; transition: all 0.2s; }',
+  '  .icon-btn:hover { background: #f3f4f6; border-color: #d1d5db; }',
+  '  #gemini-send-btn { background: #2563eb; color: #fff; border: none; padding: 6px 16px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; transition: opacity 0.2s; }',
+  '  #gemini-send-btn:hover { opacity: 0.9; }',
+  '  #gemini-send-btn:disabled { background: #9ca3af; cursor: not-allowed; }',
+  '  pre { background: #1e1e1e; color: #d4d4d4; padding: 12px; border-radius: 8px; overflow-x: auto; margin: 8px 0; font-family: "Fira Code", monospace; font-size: 12px; }',
+  '  code { font-family: inherit; }',
+  '</html:style>',
+  '<html:div id="gemini-chat-topbar">',
+  '  <html:div class="topbar-title">Gemini Copilot</html:div>',
+  '  <html:div style="display:flex; gap:8px; position:relative">',
+  '    <html:button id="gemini-history-btn" class="icon-btn">历史</html:button>',
+  '    <html:div id="gemini-history-dropdown" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;max-height:240px;overflow-y:auto;z-index:100;min-width:220px;box-shadow:0 4px 12px rgba(0,0,0,0.1)"></html:div>',
+  '    <html:button id="gemini-new-chat-btn" class="icon-btn" style="background:#f3f4f6">新对话</html:button>',
+  '  </html:div>',
+  '</html:div>',
+  '<html:div id="gemini-chat-container"></html:div>',
+  '<html:div id="gemini-input-area">',
+  '  <html:div class="input-wrapper">',
+  '    <html:textarea id="gemini-chat-input" tabindex="0" placeholder="问问这篇文献... (Shift+Enter 换行)"></html:textarea>',
+  '    <html:div class="action-bar">',
+  '      <html:div class="secondary-actions">',
+  '        <html:button id="gemini-ask-selection-btn" class="icon-btn">引用选中</html:button>',
+  '        <html:button id="gemini-ask-full-doc-btn" class="icon-btn">整篇解析</html:button>',
+  '        <html:button id="gemini-parse-btn" class="icon-btn">MinerU 解析</html:button>',
+  '      </html:div>',
+  '      <html:button id="gemini-send-btn">发送</html:button>',
+  '    </html:div>',
+  '  </html:div>',
+  '</html:div>',
 ];
 
 export interface ChatSession {
@@ -122,14 +146,13 @@ class Addon {
       try {
         panelWin = ownerWindow.open("", panelName) as Window | null;
       } catch (_) {}
-      if (panelWin && panelWin.document && panelWin.document.getElementById("gemini-copilot-root")) {
-        if (!panelWin.document.querySelector("#gemini-chat-topbar")) {
+      if (panelWin) {
+        const { root } = self.getPanelContentDocument(panelWin);
+        if (root) {
+          Zotero.debug("Gemini Copilot: panel content ready, injecting/binding");
           self.injectCopilotPanel(panelWin);
-        } else {
-          Zotero.debug("Gemini Copilot: panel has UI, binding events");
-          self.injectCopilotPanel(panelWin);
+          return;
         }
-        return;
       }
       if (attempts < maxAttempts) {
         (ownerWindow as Window & { setTimeout: typeof setTimeout }).setTimeout(tryOnce, 80);
@@ -140,12 +163,11 @@ class Addon {
     (ownerWindow as Window & { setTimeout: typeof setTimeout }).setTimeout(tryOnce, 100);
   }
 
-  /** 向独立面板窗口注入或绑定 Copilot UI（内容已存在时只绑定事件） */
+  /** 向独立面板窗口注入或绑定 Copilot UI（内容已存在时只绑定事件）。支持 chrome 窗口内通过 browser 加载内容的情况。 */
   public injectCopilotPanel(panelWindow: Window) {
-    const doc = panelWindow.document;
-    const root = doc.getElementById("gemini-copilot-root") as HTMLElement;
-    if (!root) {
-      Zotero.debug("Gemini Copilot: injectCopilotPanel - no root");
+    const { doc, root } = this.getPanelContentDocument(panelWindow);
+    if (!doc || !root) {
+      Zotero.debug("Gemini Copilot: injectCopilotPanel - no root in document");
       return;
     }
     if (!root.querySelector("#gemini-chat-topbar")) {
@@ -153,7 +175,37 @@ class Addon {
       Zotero.debug("Gemini Copilot: injectCopilotPanel - set innerHTML");
     }
     this.bindCopilotUI(root, doc);
+    const inputEl = root.querySelector("#gemini-chat-input") as HTMLTextAreaElement;
+    if (inputEl) {
+      inputEl.setAttribute("tabindex", "0");
+      try {
+        (doc.defaultView as Window)?.setTimeout(() => inputEl.focus(), 150);
+      } catch (_) {}
+    }
     Zotero.debug("Gemini Copilot: injectCopilotPanel - bindCopilotUI done");
+  }
+
+  /** 获取面板实际内容文档（chrome 窗口可能用 browser 承载，需取 contentDocument） */
+  private getPanelContentDocument(panelWindow: Window): { doc: Document | null; root: HTMLElement | null } {
+    let doc = panelWindow.document;
+    let root = doc?.getElementById?.("gemini-copilot-root") as HTMLElement | null;
+    if (root) return { doc: doc!, root };
+    const win = panelWindow as Window & { document?: Document };
+    const outerDoc = win.document;
+    if (!outerDoc) return { doc: null, root: null };
+    const browser = outerDoc.querySelector?.("browser") as (HTMLIFrameElement & { contentDocument?: Document }) | null;
+    if (browser?.contentDocument) {
+      doc = browser.contentDocument;
+      root = doc.getElementById("gemini-copilot-root") as HTMLElement | null;
+      if (root) return { doc, root };
+    }
+    const iframe = outerDoc.querySelector?.("iframe");
+    if (iframe?.contentDocument) {
+      doc = iframe.contentDocument;
+      root = doc.getElementById("gemini-copilot-root") as HTMLElement | null;
+      if (root) return { doc, root };
+    }
+    return { doc: outerDoc, root: null };
   }
 
   private getCopilotInnerHTML(): string {
@@ -244,19 +296,24 @@ class Addon {
     const historyDropdown = root.querySelector("#gemini-history-dropdown") as HTMLElement;
     const newChatBtn = root.querySelector("#gemini-new-chat-btn");
     if (!container || !sendBtn || !inputEl) return;
+    inputEl.setAttribute("tabindex", "0");
+    inputEl.removeAttribute("readonly");
+    inputEl.removeAttribute("disabled");
 
     if (doc.createElementNS) {
       const styleEl = doc.createElementNS(NS, "style");
       styleEl.setAttribute("type", "text/css");
-      styleEl.textContent = "#gemini-history-dropdown .gemini-history-item:hover{background:#f3f4f6}#gemini-chat-input:focus{border-color:#2563eb;outline:none;box-shadow:0 0 0 2px rgba(37,99,235,0.2)}";
+      styleEl.textContent = "#gemini-history-dropdown .gemini-history-item:hover{background:#f3f4f6}#gemini-chat-input{background:#f9fafb!important;color:#1a1a1a!important}#gemini-chat-input:focus{border-color:#2563eb;outline:none;box-shadow:0 0 0 2px rgba(37,99,235,0.2)}";
       root.insertBefore(styleEl, root.firstChild);
     }
 
     const loadSessions = (): ChatSession[] => {
           try {
             const raw = Zotero.Prefs.get(CHAT_SESSIONS_PREF);
-            if (!raw || typeof raw !== "string") return [];
-            const parsed = JSON.parse(raw) as ChatSession[];
+            if (raw == null || typeof raw !== "string") return [];
+            const s = String(raw).trim();
+            if (!s) return [];
+            const parsed = JSON.parse(s) as ChatSession[];
             return Array.isArray(parsed) ? parsed : [];
           } catch {
             return [];
@@ -495,7 +552,8 @@ class Addon {
         clearBtn?.addEventListener("click", startNewChat);
 
         historyBtn?.addEventListener("click", () => {
-          const open = historyDropdown?.style.display === "block";
+          if (!historyDropdown) return;
+          const open = historyDropdown.style.display === "block";
           if (open) {
             historyDropdown.style.display = "none";
             return;
@@ -555,7 +613,15 @@ class Addon {
         };
 
         const askWithContext = async (userPrompt: string, contextText: string) => {
-          addUserBubble(userPrompt + (contextText ? "\n\n[已附带当前选中/阅读内容]" : ""));
+          const userMsgDiv = doc.createElementNS(NS, "div");
+          userMsgDiv.setAttribute("class", "chat-bubble user-bubble");
+          if (contextText) {
+            userMsgDiv.innerHTML = `<div class="context-chip">已引用选中内容</div>` + escapeHtml(userPrompt).replace(/\n/g, "<br/>");
+          } else {
+            userMsgDiv.innerHTML = escapeHtml(userPrompt).replace(/\n/g, "<br/>");
+          }
+          container.appendChild(userMsgDiv);
+          container.scrollTop = container.scrollHeight;
           inputEl.value = "";
           const loadingEl = addLoadingBubble();
           try {
