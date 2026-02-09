@@ -81,6 +81,8 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
     addon.registerItemPaneSection();
   }
 
+  addon.registerSidebarContextListener(win as Window);
+
   UIExampleFactory.registerStyleSheet(win);
 
   UIExampleFactory.registerRightClickMenuItem();

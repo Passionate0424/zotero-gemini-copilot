@@ -21,7 +21,7 @@ const COPILOT_UI_PARTS = [
   '  .user-bubble { align-self: flex-end; background: #2563eb; color: #fff; border-bottom-right-radius: 4px; }',
   '  .assistant-bubble { align-self: flex-start; background: #f3f4f6; color: #1f2937; border-bottom-left-radius: 4px; border: 1px solid #e5e7eb; }',
   '  .context-chip { display: inline-flex; align-items: center; background: rgba(37,99,235,0.1); color: #2563eb; padding: 2px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 4px; font-weight: 500; }',
-  '  #gemini-pending-context { flex-shrink: 0; padding: 8px 16px; background: rgba(37,99,235,0.08); border-bottom: 1px solid #e5e7eb; font-size: 12px; color: #1e40af; display: none; }',
+  '  #gemini-pending-context { flex-shrink: 0; padding: 8px 16px; background: rgba(37,99,235,0.08); border-bottom: 1px solid #e5e7eb; font-size: 12px; color: #1e40af; display: none; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow-y: auto; }',
   '  #gemini-input-area { flex-shrink: 0; padding: 16px; border-top: 1px solid #efefef; background: #fff; }',
   '  .input-wrapper { position: relative; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px; padding: 8px 12px; transition: border-color 0.2s, box-shadow 0.2s; }',
   '  .input-wrapper:focus-within { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,0.1); }',
@@ -79,6 +79,16 @@ class Addon {
     ztoolkit: any;
     /** 当前侧栏对应的 Zotero 条目（用于整篇文档提问） */
     currentItem?: any;
+    /** 从阅读器选区浮层「Add to Chat」传入的待发送上下文，打开 Copilot 面板后会被消费 */
+    pendingAddToChatContext?: string | null;
+    /** 侧栏已绑定时推送待发送上下文 */
+    sidebarSetPendingContext?: (value: string | null) => void;
+    /** 悬浮窗已绑定时推送待发送上下文（先打开悬浮窗再点 Add to Chat 时需推送） */
+    standaloneSetPendingContext?: (value: string | null) => void;
+    /** 侧栏引用条 DOM 引用，用于阅读器 Add to Chat 时直接更新（回调可能因跨文档未执行） */
+    sidebarPendingContextEl?: HTMLElement | null;
+    /** 当前条目全文缓存，同一文献只拉取一次，切换条目时清空（参考 PapersGPT/ChatZotero 等插件的上下文策略） */
+    cachedFullText?: { itemID: number; text: string } | null;
   };
   public hooks: typeof hooks;
   private llm: LLMProvider | null = null;
@@ -212,7 +222,7 @@ class Addon {
       root.innerHTML = this.getCopilotInnerHTML();
       Zotero.debug("Gemini Copilot: injectCopilotPanel - set innerHTML");
     }
-    this.bindCopilotUI(root, doc);
+    this.bindCopilotUI(root, doc, "standalone");
     const inputEl = root.querySelector("#gemini-chat-input") as HTMLTextAreaElement;
     if (inputEl) {
       inputEl.setAttribute("tabindex", "0");
@@ -281,11 +291,201 @@ class Addon {
   }
 
   /**
-   * 阅读器选区仅在用户点击「对选中提问」时通过 Reader.getReader() + getSelectedText() 获取，
-   * 不依赖实时监听（Zotero 7 阅读器选区事件由插件在点击时按需读取）。
+   * 在给定 document 及其内嵌 browser/iframe 中递归查找 #gemini-pending-context。
+   */
+  private findSidebarPendingEl(doc: Document): HTMLElement | null {
+    if (!doc) return null;
+    const d = doc as Document & { getElementById?(id: string): HTMLElement | null };
+    let el = d.getElementById?.("gemini-pending-context") ?? (doc.querySelector?.("[id='gemini-pending-context']") as HTMLElement | null) ?? null;
+    if (el) return el;
+    const browsers = doc.querySelectorAll?.("browser, iframe") ?? [];
+    for (let i = 0; i < browsers.length; i++) {
+      const b = browsers[i] as HTMLIFrameElement & { contentDocument?: Document };
+      el = this.findSidebarPendingEl(b.contentDocument as Document);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  /**
+   * 在主窗口及其内嵌 browser/iframe 中查找侧栏的 #gemini-pending-context，并更新为给定上下文的预览。
+   */
+  public updateSidebarPendingContextInMainWindow(combined: string): void {
+    try {
+      const win = Zotero.getMainWindow();
+      if (!win?.document) return;
+      const el = this.findSidebarPendingEl(win.document as Document);
+      if (el?.isConnected) {
+        const { text, title } = this.pendingContextPreview(combined);
+        el.style.display = "block";
+        el.textContent = "";
+        el.offsetHeight;
+        el.textContent = text;
+        el.setAttribute("title", title || "下次发送时将附带上述上下文");
+      }
+    } catch (_) {}
+  }
+
+  /**
+   * 在主窗口 document 上监听自定义事件，收到后更新侧栏引用条（保证与阅读器/悬浮窗同源更新）。
+   */
+  public registerSidebarContextListener(win: Window): void {
+    const doc = (win as Window & { document?: Document }).document;
+    if (!doc?.addEventListener) return;
+    doc.addEventListener("gemini-pending-context-update", ((e: CustomEvent<{ combined: string }>) => {
+      const combined = e?.detail?.combined;
+      if (combined) this.updateSidebarPendingContextInMainWindow(combined);
+    }) as EventListener);
+  }
+
+  /**
+   * 从待发送上下文字符串生成简短预览（选中内容前约 150 字 + 是否含整篇文档），供侧栏/悬浮窗显示与推送回调共用。
+   */
+  public pendingContextPreview(s: string): { text: string; title: string } {
+    const selMatch = s.match(/^【选中内容】\n([\s\S]*?)(?=\n\n【整篇文档】|$)/);
+    const hasFull = s.includes("【整篇文档】");
+    const sel = (selMatch ? selMatch[1] : "").trim().replace(/\s+/g, " ");
+    const maxLen = 150;
+    const preview = sel.length > maxLen ? sel.slice(0, maxLen) + "…" : sel;
+    const suffix = hasFull ? " (+ 整篇文档)" : "";
+    if (!preview && !hasFull) return { text: "", title: "" };
+    if (hasFull && !preview) return { text: "已添加整篇文档为上下文，请输入问题后点击发送。", title: s.slice(0, 500) + (s.length > 500 ? "…" : "") };
+    return { text: preview + suffix + " — 请输入问题后点击发送。", title: s.slice(0, 800) + (s.length > 800 ? "…" : "") };
+  }
+
+  /**
+   * 获取指定条目的全文（带缓存）：同一 itemID 只拉取一次，切换条目后下次再取会重新拉取。
+   * 供 Add to Chat / 整篇解析 等复用，避免每次点击都请求全文。
+   */
+  public async getFullTextForItemCached(item: Zotero.Item | null | undefined): Promise<string> {
+    if (!item) return "";
+    const id = item.id;
+    const cached = this.data.cachedFullText;
+    if (cached && cached.itemID === id) return cached.text;
+    const text = await this.getFullTextForItem(item);
+    this.data.cachedFullText = { itemID: id, text };
+    return text;
+  }
+
+  /**
+   * 获取指定条目（或其附件）的全文，仅支持已建索引的 PDF/HTML，最多约 8 万字符。
+   * 供侧栏/独立窗口与阅读器选区浮层「Add to Chat」共用。
+   */
+  public async getFullTextForItem(item: Zotero.Item | null | undefined): Promise<string> {
+    if (!item) return "";
+    const maxLen = 80000;
+    const parts: string[] = [];
+    try {
+      if (item.isRegularItem && item.isRegularItem()) {
+        const attachmentIDs = item.getAttachments();
+        for (const id of attachmentIDs) {
+          if (parts.join("").length >= maxLen) break;
+          const att = Zotero.Items.get(id);
+          const contentType = (att as any).attachmentContentType;
+          if (contentType !== "application/pdf" && contentType !== "text/html") continue;
+          const text = await (att as any).attachmentText;
+          if (text && typeof text === "string") parts.push(text);
+        }
+      } else if (item.isAttachment && item.isAttachment()) {
+        const contentType = (item as any).attachmentContentType;
+        if (contentType === "application/pdf" || contentType === "text/html") {
+          const text = await (item as any).attachmentText;
+          if (text && typeof text === "string") parts.push(text);
+        }
+      }
+    } catch (e) {
+      Zotero.debug("Gemini Copilot getFullText: " + (e as Error)?.message);
+      return "";
+    }
+    return parts.join("\n\n").slice(0, maxLen);
+  }
+
+  /**
+   * 阅读器选区：注册 renderTextSelectionPopup 在选区浮层注入「Add to Chat」按钮；
+   * 其他阅读器事件可在此扩展。
    */
   private registerReaderObserver() {
-    // 预留：若后续 Zotero 提供阅读器选区变更事件，可在此注册并更新 addon.data.lastReaderSelection
+    const self = this;
+    try {
+      (Zotero.Reader as any).registerEventListener(
+        "renderTextSelectionPopup",
+        (event: { reader: any; doc: Document; params: { annotation?: { text?: string } }; append: (...nodes: (Node | string)[]) => void }) => {
+          const { reader, doc, params, append } = event;
+          const btn = doc.createElement("button");
+          btn.textContent = "Add to Chat";
+          btn.setAttribute("type", "button");
+          (btn as HTMLElement).style.cssText =
+            "margin-left:6px;padding:4px 10px;border-radius:6px;border:1px solid #d1d5db;background:#fff;cursor:pointer;font-size:12px;color:#1f2937;";
+          btn.addEventListener("click", async () => {
+            const selection =
+              (params?.annotation?.text ?? self.data.ztoolkit?.Reader?.getSelectedText?.(reader) ?? "").trim();
+            const item = (reader as any)._item as Zotero.Item | undefined;
+            const push = (combined: string) => {
+              self.data.pendingAddToChatContext = combined;
+              self.data.sidebarSetPendingContext?.(combined);
+              self.data.standaloneSetPendingContext?.(combined);
+              const win = Zotero.getMainWindow();
+              if (win?.document) {
+                try {
+                  win.document.dispatchEvent(new CustomEvent("gemini-pending-context-update", { detail: { combined } }));
+                } catch (_) {}
+                const run = () => {
+                  if (self.data.sidebarPendingContextEl?.isConnected) {
+                    try {
+                      const { text, title } = self.pendingContextPreview(combined);
+                      const el = self.data.sidebarPendingContextEl;
+                      el.style.display = "block";
+                      el.textContent = "";
+                      el.offsetHeight;
+                      el.textContent = text;
+                      el.setAttribute("title", title || "下次发送时将附带上述上下文");
+                    } catch (_) {}
+                  } else {
+                    self.updateSidebarPendingContextInMainWindow(combined);
+                  }
+                };
+                const w = win as Window & { requestAnimationFrame?: (cb: () => void) => number };
+                if (typeof w.requestAnimationFrame === "function") w.requestAnimationFrame(run);
+                else w.setTimeout(run, 0);
+              }
+            };
+            const partsFirst: string[] = [];
+            if (selection) partsFirst.push("【选中内容】\n" + selection);
+            const combinedFirst = partsFirst.length ? partsFirst.join("\n\n") : "";
+            if (combinedFirst) {
+              push(combinedFirst);
+              self.openStandalonePanel();
+            }
+            const fullText = item ? await self.getFullTextForItemCached(item) : "";
+            const parts: string[] = [];
+            if (selection) parts.push("【选中内容】\n" + selection);
+            if (fullText.trim()) parts.push("【整篇文档】\n" + fullText.trim());
+            const combined = parts.length ? parts.join("\n\n") : "";
+            if (combined) {
+              if (combined !== combinedFirst) push(combined);
+              if (!combinedFirst) self.openStandalonePanel();
+            }
+            // #region agent log
+            fetch("http://localhost:7244/ingest/d8b4d359-af46-4b0f-92b9-9478b23ab7dd", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                location: "addon.ts:reader Add to Chat click",
+                message: "set pendingAddToChatContext",
+                data: { len: combined.length },
+                hypothesisId: "H1",
+                timestamp: Date.now(),
+              }),
+            }).catch(() => {});
+            // #endregion
+          });
+          append(btn);
+        },
+        config.addonID,
+      );
+    } catch (e: any) {
+      Zotero.debug("Gemini Copilot registerReaderObserver: " + (e?.message ?? String(e)));
+    }
   }
 
   private registerSidebar() {
@@ -305,6 +505,10 @@ class Addon {
       },
       bodyXHTML: [COPILOT_ROOT_OPEN, ...COPILOT_UI_PARTS, COPILOT_ROOT_CLOSE].join(""),
       onItemChange: ({ item, setEnabled, tabType }) => {
+        const nextId = item?.id ?? 0;
+        if (self.data.cachedFullText && self.data.cachedFullText.itemID !== nextId) {
+          self.data.cachedFullText = null;
+        }
         self.data.currentItem = item ?? undefined;
         setEnabled(true);
         return true;
@@ -327,38 +531,134 @@ class Addon {
         if (root.dataset?.geminiBound === "1") return;
         (doc.defaultView as Window)?.setTimeout(() => {
           if (root.dataset?.geminiBound === "1") return;
-          self.bindCopilotUI(root, doc);
+          self.bindCopilotUI(root, doc, "sidebar");
         }, 80);
       },
     });
   }
 
-  private bindCopilotUI(root: HTMLElement, doc: Document) {
+  private bindCopilotUI(root: HTMLElement, doc: Document, source?: "sidebar" | "standalone") {
     if (root.dataset.geminiBound === "1") return;
     root.dataset.geminiBound = "1";
     const self = this;
+    // #region agent log
+    fetch("http://localhost:7244/ingest/d8b4d359-af46-4b0f-92b9-9478b23ab7dd", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        location: "addon.ts:bindCopilotUI entry",
+        message: "bindCopilotUI entered",
+        data: { source: source ?? "unknown", pendingLen: self.data.pendingAddToChatContext?.length ?? 0 },
+        hypothesisId: "H2",
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     const NS = "http://www.w3.org/1999/xhtml";
-    const container = root.querySelector("#gemini-chat-container") as HTMLElement;
-    const sendBtn = root.querySelector("#gemini-send-btn");
-    const clearBtn = root.querySelector("#gemini-clear-btn");
-    const inputEl = root.querySelector("#gemini-chat-input") as HTMLTextAreaElement;
-    const historyBtn = root.querySelector("#gemini-history-btn");
-    const historyDropdown = root.querySelector("#gemini-history-dropdown") as HTMLElement;
-    const newChatBtn = root.querySelector("#gemini-new-chat-btn");
-    if (!container || !sendBtn || !inputEl) return;
-    const pendingContextEl = root.querySelector("#gemini-pending-context") as HTMLElement;
+    let container = root.querySelector("#gemini-chat-container") as HTMLElement | null;
+    let sendBtn = root.querySelector("#gemini-send-btn");
+    let clearBtn = root.querySelector("#gemini-clear-btn");
+    let inputEl = root.querySelector("#gemini-chat-input") as HTMLTextAreaElement | null;
+    let historyBtn = root.querySelector("#gemini-history-btn");
+    let historyDropdown = root.querySelector("#gemini-history-dropdown") as HTMLElement | null;
+    let newChatBtn = root.querySelector("#gemini-new-chat-btn");
+    let pendingContextEl = root.querySelector("#gemini-pending-context") as HTMLElement | null;
+    if (source === "sidebar" && doc.getElementById) {
+      container = container || (doc.getElementById("gemini-chat-container") as HTMLElement | null);
+      sendBtn = sendBtn || doc.getElementById("gemini-send-btn");
+      inputEl = inputEl || (doc.getElementById("gemini-chat-input") as HTMLTextAreaElement | null);
+      if (!pendingContextEl) pendingContextEl = doc.getElementById("gemini-pending-context") as HTMLElement | null;
+    }
+    if (source === "sidebar" && pendingContextEl) {
+      self.data.sidebarPendingContextEl = pendingContextEl;
+      self.data.sidebarSetPendingContext = (value: string | null) => {
+        const el = self.data.sidebarPendingContextEl;
+        if (!el || !el.isConnected) return;
+        if (value) {
+          const { text, title } = self.pendingContextPreview(value);
+          el.style.display = "block";
+          el.textContent = "";
+          el.offsetHeight;
+          el.textContent = text;
+          el.setAttribute("title", title || "下次发送时将附带上述上下文");
+        } else {
+          el.style.display = "none";
+          el.textContent = "";
+        }
+      };
+      if (self.data.pendingAddToChatContext) {
+        self.data.sidebarSetPendingContext(self.data.pendingAddToChatContext);
+      }
+      // #region agent log
+      fetch("http://localhost:7244/ingest/d8b4d359-af46-4b0f-92b9-9478b23ab7dd", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          location: "addon.ts:sidebar callback registered",
+          message: "sidebarSetPendingContext set",
+          data: {},
+          runId: "H4",
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+    }
+    if (!container || !sendBtn || !inputEl) {
+      // #region agent log
+      fetch("http://localhost:7244/ingest/d8b4d359-af46-4b0f-92b9-9478b23ab7dd", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          location: "addon.ts:bindCopilotUI early return",
+          message: "missing container/sendBtn/inputEl",
+          data: { source: source ?? "unknown", hasContainer: !!container, hasSendBtn: !!sendBtn, hasInputEl: !!inputEl },
+          runId: "H4",
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+      return;
+    }
     let pendingContext: string | null = null;
     const updatePendingUI = () => {
       if (!pendingContextEl) return;
       if (pendingContext) {
+        const { text, title } = self.pendingContextPreview(pendingContext);
         pendingContextEl.style.display = "block";
-        pendingContextEl.textContent = "已添加「选中内容 + 整篇文档」为上下文，请输入问题后点击发送。";
-        pendingContextEl.setAttribute("title", "下次发送时将附带上述上下文");
+        pendingContextEl.textContent = "";
+        pendingContextEl.offsetHeight;
+        pendingContextEl.textContent = text;
+        pendingContextEl.setAttribute("title", title || "下次发送时将附带上述上下文");
       } else {
         pendingContextEl.style.display = "none";
         pendingContextEl.textContent = "";
       }
     };
+
+    if (source === "standalone") {
+      self.data.standaloneSetPendingContext = (value: string | null) => {
+        pendingContext = value;
+        updatePendingUI();
+      };
+    }
+
+    if (self.data.pendingAddToChatContext) {
+      pendingContext = self.data.pendingAddToChatContext;
+      // #region agent log
+      fetch("http://localhost:7244/ingest/d8b4d359-af46-4b0f-92b9-9478b23ab7dd", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          location: "addon.ts:bindCopilotUI consumed",
+          message: "consumed pendingAddToChatContext",
+          data: { source: source ?? "unknown", len: pendingContext.length },
+          hypothesisId: "H3",
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+      updatePendingUI();
+    }
 
     inputEl.setAttribute("tabindex", "0");
     inputEl.removeAttribute("readonly");
@@ -501,7 +801,7 @@ class Addon {
             "max-width:90%;padding:12px 14px;border-radius:12px;font-size:13px;line-height:1.55;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;box-shadow:0 1px 2px rgba(0,0,0,0.04)",
           );
           bubble.innerHTML = simpleMarkdown(
-            "你好，我是 Gemini Copilot。选中文献后点「整篇文档提问」可针对该条目的全文提问；在阅读器中选中文字后点「对选中提问」可针对选中内容提问；输入问题点「发送」即可对话（若有选中文字会一并作为上下文）。可随时点「新对话」清空重来。",
+            "你好，我是 Gemini Copilot。在左侧选中一条文献后，右侧栏会显示「Gemini Copilot」标签，点开即可在此使用。选中文献后点「整篇解析」可针对全文提问；在阅读器中选中文字后点「引用选中」或浮层「Add to Chat」可针对选中内容提问；输入问题点「发送」即可对话（若有已添加的选中/全文会一并作为上下文）。可随时点「新对话」清空重来。",
           );
           wrap.appendChild(bubble);
           container.appendChild(wrap);
@@ -595,6 +895,9 @@ class Addon {
           chatHistory = [];
           currentSessionId = null;
           pendingContext = null;
+          self.data.pendingAddToChatContext = null;
+          self.data.sidebarSetPendingContext?.(null);
+          self.data.standaloneSetPendingContext?.(null);
           updatePendingUI();
           container.innerHTML = "";
           addWelcome();
@@ -728,36 +1031,9 @@ class Addon {
           await askWithContext(prompt, selected);
         };
 
-        /** 获取当前条目（或其附件）的全文，仅支持已建索引的 PDF/HTML，最多返回约 8 万字符 */
-        const getFullTextForCurrentItem = async (): Promise<string> => {
-          const item = self.data.currentItem;
-          if (!item) return "";
-          const maxLen = 80000;
-          const parts: string[] = [];
-          try {
-            if (item.isRegularItem && item.isRegularItem()) {
-              const attachmentIDs = item.getAttachments();
-              for (const id of attachmentIDs) {
-                if (parts.join("").length >= maxLen) break;
-                const att = Zotero.Items.get(id);
-                const contentType = (att as any).attachmentContentType;
-                if (contentType !== "application/pdf" && contentType !== "text/html") continue;
-                const text = await (att as any).attachmentText;
-                if (text && typeof text === "string") parts.push(text);
-              }
-            } else if (item.isAttachment && item.isAttachment()) {
-              const contentType = (item as any).attachmentContentType;
-              if (contentType === "application/pdf" || contentType === "text/html") {
-                const text = await (item as any).attachmentText;
-                if (text && typeof text === "string") parts.push(text);
-              }
-            }
-          } catch (e) {
-            Zotero.debug("Gemini Copilot getFullText: " + (e as Error)?.message);
-            return "";
-          }
-          return parts.join("\n\n").slice(0, maxLen);
-        };
+        /** 获取当前条目的全文（带缓存，同一文献只拉取一次） */
+        const getFullTextForCurrentItem = (): Promise<string> =>
+          self.getFullTextForItemCached(self.data.currentItem ?? null);
 
         const onAskFullDocClick = async () => {
           const item = self.data.currentItem;
@@ -791,9 +1067,8 @@ class Addon {
           );
         };
 
-        /** Add to Chat：将当前选中 + 整篇文档设为上下文，用户在输入框输入问题后发送 */
+        /** Add to Chat：将当前选中 + 整篇文档设为上下文，并同步到全局与悬浮窗 */
         const onAddToChatClick = async () => {
-          const item = self.data.currentItem;
           const selection = await getCurrentReaderSelection();
           const fullText = await getFullTextForCurrentItem();
           const hasSelection = selection.trim().length > 0;
@@ -807,7 +1082,10 @@ class Addon {
           const parts: string[] = [];
           if (hasSelection) parts.push("【选中内容】\n" + selection.trim());
           if (hasFull) parts.push("【整篇文档】\n" + fullText.trim());
-          pendingContext = parts.join("\n\n");
+          const combined = parts.join("\n\n");
+          pendingContext = combined;
+          self.data.pendingAddToChatContext = combined;
+          self.data.standaloneSetPendingContext?.(combined);
           updatePendingUI();
           inputEl.focus();
         };
@@ -817,9 +1095,18 @@ class Addon {
             const input = (root.querySelector("#gemini-chat-input") as HTMLTextAreaElement)?.value?.trim();
             if (!input) return;
             let context: string;
-            if (pendingContext) {
+            if (self.data.pendingAddToChatContext) {
+              context = self.data.pendingAddToChatContext;
+              self.data.pendingAddToChatContext = null;
+              pendingContext = null;
+              self.data.sidebarSetPendingContext?.(null);
+              self.data.standaloneSetPendingContext?.(null);
+              updatePendingUI();
+            } else if (pendingContext) {
               context = pendingContext;
               pendingContext = null;
+              self.data.sidebarSetPendingContext?.(null);
+              self.data.standaloneSetPendingContext?.(null);
               updatePendingUI();
             } else {
               context = await getCurrentReaderSelection();

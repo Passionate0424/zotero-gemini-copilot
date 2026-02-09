@@ -21,12 +21,12 @@
       </div>
     </div>
     <div id="gemini-chat-container" style="flex:1;min-height:0;overflow-y:auto;margin-bottom:10px;display:flex;flex-direction:column;gap:12px;padding:6px 0;align-content:flex-start;background:transparent"></div>
-    <div id="gemini-pending-context" style="display:none;padding:8px 16px;background:rgba(37,99,235,0.08);border-bottom:1px solid #e5e7eb;font-size:12px;color:#1e40af"></div>
+    <div id="gemini-pending-context" style="display:none;padding:8px 16px;background:rgba(37,99,235,0.08);border-bottom:1px solid #e5e7eb;font-size:12px;color:#1e40af;white-space:pre-wrap;word-break:break-word;max-height:120px;overflow-y:auto"></div>
     <div id="gemini-input-area" style="flex-shrink:0;padding-top:10px;border-top:1px solid #e5e7eb">
       <textarea id="gemini-chat-input" tabindex="0" placeholder="输入问题，Enter 发送，Shift+Enter 换行" style="width:100%;min-height:48px;font-size:13px;line-height:1.4;box-sizing:border-box;resize:none;padding:10px 12px;border:1px solid #d1d5db;border-radius:10px;background:#f9fafb;color:#1a1a1a;pointer-events:auto;-moz-user-focus:normal" autocomplete="off"></textarea>
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">
         <button id="gemini-send-btn" type="button" style="padding:7px 14px;font-size:12px;font-weight:500;cursor:pointer;background:#2563eb;color:#fff;border:none;border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,0.05)">发送</button>
-        <button id="gemini-ask-selection-btn" type="button" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">对选中提问</button>
+        <button id="gemini-ask-selection-btn" type="button" title="引用选中" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">对选中提问</button>
         <button id="gemini-ask-full-doc-btn" type="button" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">整篇解析</button>
         <button id="gemini-add-to-chat-btn" type="button" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">添加到对话</button>
         <button id="gemini-clear-btn" type="button" style="padding:6px 11px;font-size:11px;cursor:pointer;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;border-radius:8px">新对话</button>
