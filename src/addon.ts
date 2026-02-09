@@ -277,8 +277,10 @@ class Addon {
         self.data.currentItem = item ?? undefined;
         const root = (body.querySelector("#gemini-copilot-root") || body) as HTMLElement;
         if (root.dataset?.geminiBound === "1") return;
-        root.dataset.geminiBound = "1";
-        self.bindCopilotUI(root, doc);
+        (doc.defaultView as Window)?.setTimeout(() => {
+          if (root.dataset?.geminiBound === "1") return;
+          self.bindCopilotUI(root, doc);
+        }, 80);
       },
     });
   }
@@ -374,10 +376,18 @@ class Addon {
             }
           };
           const blockHeadingStyle = "font-size:1.05em;font-weight:700;margin:12px 0 6px 0;color:inherit";
+          const h4Style = "font-size:1em;font-weight:700;margin:10px 0 4px 0;color:inherit";
+          const h5Style = "font-size:0.95em;font-weight:600;margin:8px 0 4px 0;color:inherit";
           for (let i = 0; i < lines.length; i++) {
             let line = lines[i];
             const trimmed = line.trimStart();
-            if (/^###\s/.test(trimmed)) {
+            if (/^#####\s/.test(trimmed)) {
+              flushList();
+              out.push(`<h5 style="${h5Style}">${applyInlineMarkdown(trimmed.slice(6))}</h5>`);
+            } else if (/^####\s/.test(trimmed)) {
+              flushList();
+              out.push(`<h4 style="${h4Style}">${applyInlineMarkdown(trimmed.slice(5))}</h4>`);
+            } else if (/^###\s/.test(trimmed)) {
               flushList();
               out.push(`<h3 style="${blockHeadingStyle}">${applyInlineMarkdown(trimmed.slice(4))}</h3>`);
             } else if (/^##\s/.test(trimmed)) {
@@ -386,6 +396,12 @@ class Addon {
             } else if (/^#\s/.test(trimmed)) {
               flushList();
               out.push(`<h1 style="font-size:1.15em;font-weight:700;margin:14px 0 8px 0;color:inherit">${applyInlineMarkdown(trimmed.slice(2))}</h1>`);
+            } else if (/^>\s?/.test(trimmed)) {
+              flushList();
+              out.push(`<blockquote style="margin:8px 0;padding:8px 12px;border-left:4px solid #2563eb;background:rgba(37,99,235,0.06);color:inherit;border-radius:0 6px 6px 0">${applyInlineMarkdown(trimmed.replace(/^>\s?/, ""))}</blockquote>`);
+            } else if (/^---\s*$/.test(trimmed) || /^\*\*\*\s*$/.test(trimmed)) {
+              flushList();
+              out.push('<hr style="margin:12px 0;border:none;border-top:1px solid #e5e7eb"/>');
             } else if (/^[\*\-]\s/.test(trimmed) || /^\d+\.\s/.test(trimmed)) {
               if (!inList) {
                 out.push("<ul style=\"margin:6px 0;padding-left:20px;line-height:1.5\">");
@@ -400,7 +416,8 @@ class Addon {
               if (i < lines.length - 1) out.push("<br/>");
             } else {
               flushList();
-              out.push(applyInlineMarkdown(line) + (i < lines.length - 1 ? "<br/>" : ""));
+              const para = applyInlineMarkdown(line);
+              out.push(para ? `<p style="margin:6px 0;line-height:1.55">${para}</p>` : "<br/>");
             }
           }
           flushList();
@@ -548,10 +565,7 @@ class Addon {
           saveSessions(sessions);
         };
 
-        newChatBtn?.addEventListener("click", startNewChat);
-        clearBtn?.addEventListener("click", startNewChat);
-
-        historyBtn?.addEventListener("click", () => {
+        const onHistoryClick = () => {
           if (!historyDropdown) return;
           const open = historyDropdown.style.display === "block";
           if (open) {
@@ -580,25 +594,12 @@ class Addon {
             }
           }
           historyDropdown.style.display = "block";
-        });
+        };
         doc.addEventListener("click", (e: Event) => {
           const t = e.target as Node;
           if (historyDropdown && historyBtn && !historyDropdown.contains(t) && !historyBtn.contains(t)) {
             historyDropdown.style.display = "none";
           }
-        });
-
-        const parseBtn = root.querySelector("#gemini-parse-btn");
-        parseBtn?.addEventListener("click", () => {
-          if (!self.mineru) {
-            addAssistantBubble(
-              simpleMarkdown("请在首选项中配置 MinerU Token 后使用「MinerU 解析」功能。"),
-            );
-            return;
-          }
-          addAssistantBubble(
-            simpleMarkdown("MinerU 解析：请选择要解析的 PDF 附件后，在后续版本中将支持一键解析。"),
-          );
         });
 
         /** 获取当前阅读器中的选中文本（无则返回空字符串） */
@@ -647,8 +648,7 @@ class Addon {
           }
         };
 
-        const askSelectionBtn = root.querySelector("#gemini-ask-selection-btn");
-        askSelectionBtn?.addEventListener("click", async () => {
+        const onAskSelectionClick = async () => {
           const reader = await self.data.ztoolkit.Reader.getReader(2000);
           if (!reader) {
             addAssistantBubble(simpleMarkdown("请先打开一篇文献的阅读器（在 Zotero 中双击 PDF 等附件打开）。"));
@@ -661,7 +661,7 @@ class Addon {
           }
           const prompt = "请解释或总结以下选中的内容，并可根据需要补充要点。";
           await askWithContext(prompt, selected);
-        });
+        };
 
         /** 获取当前条目（或其附件）的全文，仅支持已建索引的 PDF/HTML，最多返回约 8 万字符 */
         const getFullTextForCurrentItem = async (): Promise<string> => {
@@ -694,8 +694,7 @@ class Addon {
           return parts.join("\n\n").slice(0, maxLen);
         };
 
-        const askFullDocBtn = root.querySelector("#gemini-ask-full-doc-btn");
-        askFullDocBtn?.addEventListener("click", async () => {
+        const onAskFullDocClick = async () => {
           const item = self.data.currentItem;
           if (!item) {
             addAssistantBubble(simpleMarkdown("请先在左侧选中一条文献或附件，再点击「整篇文档提问」。"));
@@ -714,13 +713,30 @@ class Addon {
             (root.querySelector("#gemini-chat-input") as HTMLTextAreaElement)?.value?.trim() ||
             "请根据以下整篇文档进行总结，并提炼核心观点与关键信息。";
           await askWithContext(userQuestion, fullText);
-        });
+        };
+        const onParseClick = () => {
+          if (!self.mineru) {
+            addAssistantBubble(
+              simpleMarkdown("请在首选项中配置 MinerU Token 后使用「MinerU 解析」功能。"),
+            );
+            return;
+          }
+          addAssistantBubble(
+            simpleMarkdown("MinerU 解析：请选择要解析的 PDF 附件后，在后续版本中将支持一键解析。"),
+          );
+        };
 
         const performSend = async () => {
-          const input = (root.querySelector("#gemini-chat-input") as HTMLTextAreaElement)?.value?.trim();
-          if (!input) return;
-          const context = await getCurrentReaderSelection();
-          await askWithContext(input, context);
+          try {
+            const input = (root.querySelector("#gemini-chat-input") as HTMLTextAreaElement)?.value?.trim();
+            if (!input) return;
+            const context = await getCurrentReaderSelection();
+            await askWithContext(input, context);
+          } catch (e: any) {
+            addAssistantBubble(
+              '<span style="color:#c62828">发送失败: ' + escapeHtml(e?.message ?? String(e)) + "</span>",
+            );
+          }
         };
 
         inputEl.addEventListener("keydown", (e: Event) => {
@@ -731,7 +747,18 @@ class Addon {
           }
         });
 
-        sendBtn.addEventListener("click", () => performSend());
+        root.addEventListener("click", (e: Event) => {
+          const t = e.target as HTMLElement;
+          const btn = t?.closest?.("[id^='gemini-']");
+          if (!btn?.id) return;
+          e.preventDefault();
+          if (btn.id === "gemini-send-btn") performSend();
+          else if (btn.id === "gemini-history-btn") onHistoryClick();
+          else if (btn.id === "gemini-new-chat-btn" || btn.id === "gemini-clear-btn") startNewChat();
+          else if (btn.id === "gemini-parse-btn") onParseClick();
+          else if (btn.id === "gemini-ask-selection-btn") onAskSelectionClick();
+          else if (btn.id === "gemini-ask-full-doc-btn") onAskFullDocClick();
+        });
   }
 }
 
