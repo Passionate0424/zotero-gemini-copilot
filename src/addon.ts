@@ -13,15 +13,16 @@ const COPILOT_ROOT_OPEN =
 const COPILOT_ROOT_CLOSE = "</html:div>";
 const COPILOT_UI_PARTS = [
   '<html:style>',
-  '  #gemini-copilot-root { background: #ffffff; display: flex; flex-direction: column; height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }',
-  '  #gemini-chat-topbar { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #efefef; background: #fff; }',
+  '  #gemini-copilot-root { background: #ffffff; display: flex; flex-direction: column; width: 100%; max-width: 100%; min-width: 0; height: 100%; min-height: 0; flex: 1; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; box-sizing: border-box; overflow: hidden; }',
+  '  #gemini-chat-topbar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #efefef; background: #fff; }',
   '  .topbar-title { font-weight: 600; font-size: 14px; color: #1a1a1a; }',
-  '  #gemini-chat-container { flex: 1; overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 24px; scroll-behavior: smooth; }',
+  '  #gemini-chat-container { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 24px; scroll-behavior: smooth; }',
   '  .chat-bubble { max-width: 85%; padding: 12px 16px; border-radius: 12px; font-size: 14px; line-height: 1.5; position: relative; }',
   '  .user-bubble { align-self: flex-end; background: #2563eb; color: #fff; border-bottom-right-radius: 4px; }',
   '  .assistant-bubble { align-self: flex-start; background: #f3f4f6; color: #1f2937; border-bottom-left-radius: 4px; border: 1px solid #e5e7eb; }',
   '  .context-chip { display: inline-flex; align-items: center; background: rgba(37,99,235,0.1); color: #2563eb; padding: 2px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 4px; font-weight: 500; }',
-  '  #gemini-input-area { padding: 16px; border-top: 1px solid #efefef; background: #fff; }',
+  '  #gemini-pending-context { flex-shrink: 0; padding: 8px 16px; background: rgba(37,99,235,0.08); border-bottom: 1px solid #e5e7eb; font-size: 12px; color: #1e40af; display: none; }',
+  '  #gemini-input-area { flex-shrink: 0; padding: 16px; border-top: 1px solid #efefef; background: #fff; }',
   '  .input-wrapper { position: relative; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px; padding: 8px 12px; transition: border-color 0.2s, box-shadow 0.2s; }',
   '  .input-wrapper:focus-within { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,0.1); }',
   '  #gemini-chat-input { width: 100%; border: none; background: #f9fafb; resize: none; outline: none; font-size: 14px; color: #1a1a1a; min-height: 24px; max-height: 150px; padding: 4px 0; }',
@@ -44,6 +45,7 @@ const COPILOT_UI_PARTS = [
   '  </html:div>',
   '</html:div>',
   '<html:div id="gemini-chat-container"></html:div>',
+  '<html:div id="gemini-pending-context"></html:div>',
   '<html:div id="gemini-input-area">',
   '  <html:div class="input-wrapper">',
   '    <html:textarea id="gemini-chat-input" tabindex="0" placeholder="问问这篇文献... (Shift+Enter 换行)"></html:textarea>',
@@ -51,6 +53,7 @@ const COPILOT_UI_PARTS = [
   '      <html:div class="secondary-actions">',
   '        <html:button id="gemini-ask-selection-btn" class="icon-btn">引用选中</html:button>',
   '        <html:button id="gemini-ask-full-doc-btn" class="icon-btn">整篇解析</html:button>',
+  '        <html:button id="gemini-add-to-chat-btn" class="icon-btn">添加到对话</html:button>',
   '        <html:button id="gemini-parse-btn" class="icon-btn">MinerU 解析</html:button>',
   '      </html:div>',
   '      <html:button id="gemini-send-btn">发送</html:button>',
@@ -105,6 +108,41 @@ class Addon {
   }
 
   private itemPaneRegistered = false;
+
+  /** 在主窗口工具栏添加入口（若存在），点击打开 Copilot 悬浮窗。工具菜单项由 hooks 里 ztoolkit.Menu.register("menuTools", ...) 注册。 */
+  public registerToolbarButton(win: Window) {
+    const doc = win.document;
+    if (!doc || doc.getElementById("zotero-gemini-copilot-toolbar-btn")) return;
+    const iconUrl = `chrome://${config.addonRef}/content/icons/favicon@0.5x.png`;
+    const tryToolbars = [
+      "#zotero-toolbar",
+      "#library-toolbar",
+      "#main-toolbar",
+      "#toolbar",
+      "[id*='toolbar']",
+      "toolbar",
+    ];
+    let toolbar: Element | null = null;
+    for (const sel of tryToolbars) {
+      toolbar = doc.querySelector(sel);
+      if (toolbar) break;
+    }
+    if (!toolbar) return;
+    try {
+      const NS = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
+      const btn = doc.createElementNS(NS, "toolbarbutton") as XUL.ToolBarButton;
+      btn.id = "zotero-gemini-copilot-toolbar-btn";
+      btn.setAttribute("label", "Gemini Copilot");
+      btn.setAttribute("tooltiptext", "打开 Gemini Copilot 对话窗口");
+      btn.setAttribute("image", iconUrl);
+      btn.style.cursor = "pointer";
+      btn.addEventListener("command", () => this.openStandalonePanel(), { capture: false });
+      toolbar.appendChild(btn);
+      Zotero.debug("Gemini Copilot: toolbar button registered");
+    } catch (e: any) {
+      Zotero.debug("Gemini Copilot toolbar error: " + (e?.message ?? ""));
+    }
+  }
 
   /** 在主窗口加载时注册侧栏区块（与模板区块一起，保持之前可用的注册顺序） */
   public registerItemPaneSection() {
@@ -275,6 +313,16 @@ class Addon {
         const doc = body.ownerDocument;
         if (!doc) return;
         self.data.currentItem = item ?? undefined;
+        const bodyEl = body as HTMLElement;
+        bodyEl.style.width = "100%";
+        bodyEl.style.minWidth = "0";
+        bodyEl.style.maxWidth = "100%";
+        bodyEl.style.height = "100vh";
+        bodyEl.style.maxHeight = "100vh";
+        bodyEl.style.overflow = "hidden";
+        bodyEl.style.boxSizing = "border-box";
+        bodyEl.style.display = "flex";
+        bodyEl.style.flexDirection = "column";
         const root = (body.querySelector("#gemini-copilot-root") || body) as HTMLElement;
         if (root.dataset?.geminiBound === "1") return;
         (doc.defaultView as Window)?.setTimeout(() => {
@@ -298,6 +346,20 @@ class Addon {
     const historyDropdown = root.querySelector("#gemini-history-dropdown") as HTMLElement;
     const newChatBtn = root.querySelector("#gemini-new-chat-btn");
     if (!container || !sendBtn || !inputEl) return;
+    const pendingContextEl = root.querySelector("#gemini-pending-context") as HTMLElement;
+    let pendingContext: string | null = null;
+    const updatePendingUI = () => {
+      if (!pendingContextEl) return;
+      if (pendingContext) {
+        pendingContextEl.style.display = "block";
+        pendingContextEl.textContent = "已添加「选中内容 + 整篇文档」为上下文，请输入问题后点击发送。";
+        pendingContextEl.setAttribute("title", "下次发送时将附带上述上下文");
+      } else {
+        pendingContextEl.style.display = "none";
+        pendingContextEl.textContent = "";
+      }
+    };
+
     inputEl.setAttribute("tabindex", "0");
     inputEl.removeAttribute("readonly");
     inputEl.removeAttribute("disabled");
@@ -305,7 +367,7 @@ class Addon {
     if (doc.createElementNS) {
       const styleEl = doc.createElementNS(NS, "style");
       styleEl.setAttribute("type", "text/css");
-      styleEl.textContent = "#gemini-history-dropdown .gemini-history-item:hover{background:#f3f4f6}#gemini-chat-input{background:#f9fafb!important;color:#1a1a1a!important}#gemini-chat-input:focus{border-color:#2563eb;outline:none;box-shadow:0 0 0 2px rgba(37,99,235,0.2)}";
+      styleEl.textContent = "#gemini-copilot-root{width:100%!important;max-width:100%!important;min-width:0!important;height:100%!important;min-height:0!important;flex:1!important}#gemini-chat-container{flex:1!important;min-height:0!important;overflow-y:auto!important}#gemini-history-dropdown .gemini-history-item:hover{background:#f3f4f6}#gemini-chat-input{background:#f9fafb!important;color:#1a1a1a!important}#gemini-chat-input:focus{border-color:#2563eb;outline:none;box-shadow:0 0 0 2px rgba(37,99,235,0.2)}";
       root.insertBefore(styleEl, root.firstChild);
     }
 
@@ -532,6 +594,8 @@ class Addon {
           }
           chatHistory = [];
           currentSessionId = null;
+          pendingContext = null;
+          updatePendingUI();
           container.innerHTML = "";
           addWelcome();
           scrollToBottom();
@@ -617,7 +681,8 @@ class Addon {
           const userMsgDiv = doc.createElementNS(NS, "div");
           userMsgDiv.setAttribute("class", "chat-bubble user-bubble");
           if (contextText) {
-            userMsgDiv.innerHTML = `<div class="context-chip">已引用选中内容</div>` + escapeHtml(userPrompt).replace(/\n/g, "<br/>");
+            const chipLabel = contextText.includes("【整篇文档】") ? "已引用：选中+整篇" : "已引用选中内容";
+            userMsgDiv.innerHTML = `<div class="context-chip">${escapeHtml(chipLabel)}</div>` + escapeHtml(userPrompt).replace(/\n/g, "<br/>");
           } else {
             userMsgDiv.innerHTML = escapeHtml(userPrompt).replace(/\n/g, "<br/>");
           }
@@ -726,11 +791,39 @@ class Addon {
           );
         };
 
+        /** Add to Chat：将当前选中 + 整篇文档设为上下文，用户在输入框输入问题后发送 */
+        const onAddToChatClick = async () => {
+          const item = self.data.currentItem;
+          const selection = await getCurrentReaderSelection();
+          const fullText = await getFullTextForCurrentItem();
+          const hasSelection = selection.trim().length > 0;
+          const hasFull = fullText.trim().length > 0;
+          if (!hasSelection && !hasFull) {
+            addAssistantBubble(
+              simpleMarkdown("请先在左侧选中一条文献，并在阅读器中选中文字（可选）；或确保该条目有已索引的 PDF/HTML 全文。"),
+            );
+            return;
+          }
+          const parts: string[] = [];
+          if (hasSelection) parts.push("【选中内容】\n" + selection.trim());
+          if (hasFull) parts.push("【整篇文档】\n" + fullText.trim());
+          pendingContext = parts.join("\n\n");
+          updatePendingUI();
+          inputEl.focus();
+        };
+
         const performSend = async () => {
           try {
             const input = (root.querySelector("#gemini-chat-input") as HTMLTextAreaElement)?.value?.trim();
             if (!input) return;
-            const context = await getCurrentReaderSelection();
+            let context: string;
+            if (pendingContext) {
+              context = pendingContext;
+              pendingContext = null;
+              updatePendingUI();
+            } else {
+              context = await getCurrentReaderSelection();
+            }
             await askWithContext(input, context);
           } catch (e: any) {
             addAssistantBubble(
@@ -756,6 +849,7 @@ class Addon {
           else if (btn.id === "gemini-history-btn") onHistoryClick();
           else if (btn.id === "gemini-new-chat-btn" || btn.id === "gemini-clear-btn") startNewChat();
           else if (btn.id === "gemini-parse-btn") onParseClick();
+          else if (btn.id === "gemini-add-to-chat-btn") onAddToChatClick();
           else if (btn.id === "gemini-ask-selection-btn") onAskSelectionClick();
           else if (btn.id === "gemini-ask-full-doc-btn") onAskFullDocClick();
         });

@@ -85,6 +85,15 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 
   UIExampleFactory.registerRightClickMenuItem();
 
+  addon.registerToolbarButton(win as Window);
+  ztoolkit.Menu.register("menuTools", {
+    tag: "menuitem",
+    id: "zotero-gemini-copilot-tools-menuitem",
+    label: "Gemini Copilot",
+    icon: `chrome://${addon.data.config.addonRef}/content/icons/favicon@0.5x.png`,
+    commandListener: () => addon.openStandalonePanel(),
+  });
+
   UIExampleFactory.registerRightClickMenuPopup(win);
 
   UIExampleFactory.registerWindowMenuWithSeparator();
